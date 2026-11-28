@@ -136,6 +136,11 @@
         <p>
           いいえ。読み込みと変換はブラウザの JavaScript（TextDecoder）だけで行い、ファイルの中身をサーバーへ送る処理はありません。アカウント登録は不要で、アクセス解析や追跡用のスクリプトも入れていません。
         </p>
+        <h3>pandas で読み込むと郵便番号や商品コードの先頭の 0 が消えるのはなぜですか？</h3>
+        <p>
+          これは文字コードではなく型推論の問題です。<code>pandas.read_csv</code> は大きなファイルを分割して型を推定するため、途中から文字が混ざる列では <code>DtypeWarning</code> が出て、一部の行だけ数値として読まれ先頭の 0 が消えることがあります。<code>dtype=str</code>（または列ごとの <code>dtype</code> 指定）で読み込むと防げます。再現手順と確認方法は
+          <a href="https://qiita.com/ebhow/items/407ff12e1fc16fc97b58">Qiita の解説記事</a>にまとめています。
+        </p>
       </section>
     </main>
 
