@@ -232,3 +232,4 @@ footer a:hover { color: #fff; }
   .toolbar-actions { justify-content: stretch; }
   .toolbar-actions .btn { flex: 1; }
 }
+.drop-hint.small.xlsx-note { margin: 0.6rem 0 0.4rem; }

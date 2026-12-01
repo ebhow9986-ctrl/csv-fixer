@@ -401,7 +401,7 @@ test("page wiring: tab markup, i18n keys in all 3 languages, no network in conve
   }
   const app = fs.readFileSync(path.join(root, "assets/app.js"), "utf8");
   const keys = [...html.matchAll(/data-i18n(?:-aria)?="([^"]+)"/g)].map((m) => m[1]);
-  const extra = ["jTitle", "jLede", "jPrivacy", "jReady", "jErrJson", "jErrEmpty", "jErrNoTable", "jErrNoRows", "jCopied", "jPastedHtml", "jNoteRoot", "jNoteTables", "jPreview"];
+  const extra = ["statusXlsx", "jTitle", "jLede", "jPrivacy", "jReady", "jErrJson", "jErrEmpty", "jErrNoTable", "jErrNoRows", "jCopied", "jPastedHtml", "jNoteRoot", "jNoteTables", "jPreview"];
   const blocks = app.split(/\n    (?:ja|zh): \{/);
   assert.equal(blocks.length, 3, "expected en, ja, zh blocks");
   for (const k of new Set([...keys, ...extra])) {
@@ -409,6 +409,60 @@ test("page wiring: tab markup, i18n keys in all 3 languages, no network in conve
   }
   const conv = fs.readFileSync(path.join(root, "assets/table-convert.js"), "utf8");
   assert.ok(!/fetch\(|XMLHttpRequest|sendBeacon|WebSocket|import\(/.test(conv));
+});
+
+// ------------------------------------------------------------ .xlsx export
+const XW = require(path.join(root, "assets/xlsx-writer.js"));
+
+function unzipStored(u8) {
+  const out = {};
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  let o = 0;
+  while (dv.getUint32(o, true) === 0x04034b50) {
+    const size = dv.getUint32(o + 18, true);
+    const nlen = dv.getUint16(o + 26, true);
+    const xlen = dv.getUint16(o + 28, true);
+    const name = new TextDecoder().decode(u8.subarray(o + 30, o + 30 + nlen));
+    const start = o + 30 + nlen + xlen;
+    out[name] = new TextDecoder().decode(u8.subarray(start, start + size));
+    o = start + size;
+  }
+  return out;
+}
+
+test("xlsx: leading-zero, postal and phone columns are text; plain numbers stay numbers", () => {
+  const csv = "社員番号,氏名,郵便番号,電話,金額\r\n00123,山田 太郎,0600001,0312345678,1200\r\n00456,,1000005,,\r\n";
+  const t = C.parseCsv(csv);
+  const info = XW.columnTypes(t.headers, t.rows);
+  assert.deepEqual(info.types, ["text", "text", "text", "text", "number"]);
+  assert.deepEqual(info.zeroCols, [0, 2, 3]);
+  const parts = unzipStored(XW.build(t.headers, t.rows, { sheetName: "t.csv" }).data);
+  for (const n of ["[Content_Types].xml", "_rels/.rels", "xl/workbook.xml", "xl/styles.xml", "xl/sharedStrings.xml", "xl/worksheets/sheet1.xml"]) assert.ok(parts[n], n);
+  const sheet = parts["xl/worksheets/sheet1.xml"];
+  const sst = [...parts["xl/sharedStrings.xml"].matchAll(/<t[^>]*>([^<]*)<\/t>/g)].map((m) => m[1]);
+  const cell = (ref) => sheet.match(new RegExp('<c r="' + ref + '"([^>]*)><v>([^<]*)</v></c>'));
+  assert.match(cell("A2")[1], /t="s"/);
+  assert.equal(sst[+cell("A2")[2]], "00123");
+  assert.equal(sst[+cell("C3")[2]], "1000005");
+  assert.equal(sst[+cell("D2")[2]], "0312345678");
+  assert.ok(!/t="s"/.test(cell("E2")[1]));
+  assert.equal(cell("E2")[2], "1200");
+  assert.equal(cell("B3"), null, "empty cell is omitted");
+  assert.ok(parts["xl/workbook.xml"].includes('name="t"'));
+});
+
+test("xlsx: XML escaping, long digit strings stay text, names", () => {
+  const info = XW.columnTypes(["a", "b"], [["12345678901234567890", "<&>\"x\""]]);
+  assert.deepEqual(info.types, ["text", "text"]);
+  const parts = unzipStored(XW.build(["a", "b"], [["12345678901234567890", '<&>"x"\u0001']]).data);
+  assert.ok(parts["xl/sharedStrings.xml"].includes("&lt;&amp;&gt;&quot;x&quot;</t>"));
+  assert.equal(XW.colName(0), "A");
+  assert.equal(XW.colName(26), "AA");
+  assert.equal(XW.colName(701), "ZZ");
+  assert.equal(XW.xlsxFilename("売上_utf8.csv"), "売上.xlsx");
+  assert.equal(XW.sheetName("a/b[1]:c?.csv"), "a_b_1__c_");
+  const src = fs.readFileSync(path.join(root, "assets/xlsx-writer.js"), "utf8");
+  assert.ok(!/fetch\(|XMLHttpRequest|sendBeacon|WebSocket|import\(/.test(src));
 });
 
 console.log("\n" + passed + " tests passed");

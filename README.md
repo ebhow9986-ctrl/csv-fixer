@@ -42,6 +42,16 @@ Rules, kept stable so the same input always gives the same columns:
 
 Output is comma-separated UTF-8 with CRLF line endings, quoting fields that contain quotes, commas or line breaks. The BOM setting is shared with the first tab and is on by default. You can also copy the CSV to the clipboard.
 
+## .xlsx export (keeps leading zeros)
+
+Both tabs have a **Download .xlsx** button next to the UTF-8 download. It writes one worksheet per file (several files, or several merged groups, come as a zip of .xlsx files), built in the page by `assets/xlsx-writer.js` (no dependencies, no network; about 9 KB unminified).
+
+- A column whose every non-empty value is a plain number (no leading zero, at most 15 digits) is written as numbers.
+- Every other column is written as text cells with the `@` (Text) number format, so `00123`, postal codes such as `0600001`, phone numbers such as `0312345678`, and long IDs keep every digit. The status line lists the columns that hold leading-zero values.
+- Empty values stay empty cells. The header row is bold and frozen.
+- Checked with Python (openpyxl 3.1: cell `data_type == "s"`, `number_format == "@"`) and LibreOffice Calc headless (cells read as `string`). No other spreadsheet programs were tested.
+- The zip parts are stored without compression, so the .xlsx is larger than a compressed one would be.
+
 ## Folder
 
 ```
@@ -49,6 +59,7 @@ index.html
 README.md
 assets/style.css
 assets/csv-fixer.js   # encoding, CSV, UTF-8, zip — used by the page and by tests
+assets/xlsx-writer.js   # minimal .xlsx writer (text cells for leading-zero columns)
 assets/table-convert.js # JSON flatten, HTML table / TSV parse → CSV — used by the page and by tests
 assets/app.js         # UI for both tabs (EN / 日本語 / 中文)
 assets/favicon.svg

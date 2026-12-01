@@ -5,6 +5,7 @@
   var files = []; // { name, size, bytes, detected, encoding, table, error }
   var lang = "en";
   var T = window.TableConvert;
+  var X = window.XlsxWriter;
   var activeTab = "fix";
   var jtResult = null;
   var jtNote = "";
@@ -44,6 +45,10 @@
       optSource: "Add a source_file column when merging",
       clear: "Clear",
       download: "Download UTF-8",
+      downloadXlsx: "Download .xlsx",
+      xlsxNote:
+        ".xlsx keeps leading zeros (00123, postal codes, phone numbers): columns that are not plain numbers are written as text cells. Checked with LibreOffice Calc and Python (openpyxl).",
+      statusXlsx: "In .xlsx, these columns with leading zeros are saved as text: {cols}.",
       encoding: "Encoding",
       detected: "Detected",
       rows: "rows",
@@ -108,6 +113,10 @@
       optSource: "結合時に source_file 列を付ける",
       clear: "クリア",
       download: "UTF-8 でダウンロード",
+      downloadXlsx: ".xlsx で保存",
+      xlsxNote:
+        ".xlsx では、数字だけではない列（00123、郵便番号、電話番号など）を文字列セルとして書き出すので、先頭の 0 が残ります。LibreOffice Calc と Python（openpyxl）で確認しています。",
+      statusXlsx: ".xlsx では、先頭が 0 の値を含む次の列を文字列として保存します：{cols}。",
       encoding: "文字コード",
       detected: "判定",
       rows: "行",
@@ -172,6 +181,10 @@
       optSource: "合并时加上 source_file 列",
       clear: "清除",
       download: "下载 UTF-8",
+      downloadXlsx: "下载 .xlsx",
+      xlsxNote:
+        ".xlsx 会把不全是纯数字的列（如 00123、邮编、电话号码）写成文本单元格，开头的 0 不会丢。已用 LibreOffice Calc 和 Python（openpyxl）验证。",
+      statusXlsx: ".xlsx 中，以下含开头 0 的列按文本保存：{cols}。",
       encoding: "编码",
       detected: "识别结果",
       rows: "行",
@@ -385,8 +398,7 @@
     return el;
   }
 
-  function outputs() {
-    var withBom = $("opt-bom").checked;
+  function groupsForOutput() {
     var doMerge = $("opt-merge").checked;
     var addSource = $("opt-source").checked;
     var tables = files
@@ -397,9 +409,14 @@
         return { name: f.name, headers: f.table.headers, rows: f.table.rows, delimiter: f.table.delimiter };
       });
     if (!tables.length) return [];
-    var groups = doMerge ? C.mergeTables(tables, addSource) : tables.map(function (t) {
+    return doMerge ? C.mergeTables(tables, addSource) : tables.map(function (t) {
       return { headers: t.headers, rows: t.rows, sources: [t.name], merged: false, delimiter: t.delimiter };
     });
+  }
+
+  function outputs() {
+    var withBom = $("opt-bom").checked;
+    var groups = groupsForOutput();
     return groups.map(function (g, i) {
       var delim = g.delimiter || ",";
       var csv = C.serializeCsv(g.headers, g.rows, delim);
@@ -415,14 +432,46 @@
     });
   }
 
+  function xlsxOutputs() {
+    if (!X) return [];
+    var groups = groupsForOutput();
+    return groups.map(function (g, i) {
+      var name;
+      if (g.merged) name = groups.length > 1 ? "merged_" + (i + 1) + ".xlsx" : "merged.xlsx";
+      else name = X.xlsxFilename(g.sources[0] || "file.csv");
+      var built = X.build(g.headers, g.rows, { sheetName: name.replace(/\.xlsx$/, "") });
+      return {
+        name: name,
+        data: built.data,
+        merged: g.merged,
+        zeroCols: built.zeroCols.map(function (c) {
+          return g.headers[c] || X.colName(c);
+        }),
+      };
+    });
+  }
+
+  function zeroColumnNames(groups) {
+    var names = [];
+    groups.forEach(function (g) {
+      X.columnTypes(g.headers, g.rows).zeroCols.forEach(function (c) {
+        var n = g.headers[c] || X.colName(c);
+        if (names.indexOf(n) === -1) names.push(n);
+      });
+    });
+    return names;
+  }
+
   function updateStatus() {
     var box = $("status");
     if (!files.length) {
       box.hidden = true;
       $("download").disabled = true;
+      if ($("download-xlsx")) $("download-xlsx").disabled = true;
       return;
     }
     $("download").disabled = false;
+    if ($("download-xlsx")) $("download-xlsx").disabled = !X;
     var outs = outputs();
     var merged = outs.filter(function (o) {
       return o.merged;
@@ -438,6 +487,10 @@
     else if (outs.length === 1) msg += t("statusOne");
     else if (merged && single) msg += t("statusMixed").replace("{merged}", String(merged)).replace("{single}", String(single));
     else msg += t("statusMany").replace("{n}", String(outs.length));
+    if (X) {
+      var zeros = zeroColumnNames(groupsForOutput());
+      if (zeros.length) msg += " " + fmt("statusXlsx", { cols: zeros.join(lang === "en" ? ", " : "、") });
+    }
     box.hidden = false;
     box.textContent = msg.trim();
     box.classList.toggle("is-warn", warn);
@@ -467,6 +520,18 @@
       return;
     }
     saveBlob(withBom ? "csv-utf8-bom.zip" : "csv-utf8.zip", C.makeZip(outs), "application/zip");
+  }
+
+  var XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+  function onDownloadXlsx() {
+    var outs = xlsxOutputs();
+    if (!outs.length) return;
+    if (outs.length === 1) {
+      saveBlob(outs[0].name, outs[0].data, XLSX_TYPE);
+      return;
+    }
+    saveBlob("xlsx-files.zip", C.makeZip(outs), "application/zip");
   }
 
   var drop = $("drop");
@@ -502,6 +567,7 @@
     render();
   });
   $("download").addEventListener("click", onDownload);
+  if ($("download-xlsx")) $("download-xlsx").addEventListener("click", onDownloadXlsx);
   $("opt-bom").addEventListener("change", updateStatus);
   $("opt-merge").addEventListener("change", updateStatus);
   $("opt-source").addEventListener("change", updateStatus);
@@ -631,6 +697,7 @@
     var ok = !!(jtResult && jtResult.ok);
     $("jt-download").disabled = !ok;
     $("jt-copy").disabled = !ok;
+    if ($("jt-download-xlsx")) $("jt-download-xlsx").disabled = !ok || !X;
     $("jt-arrays").disabled = jtResult ? jtResult.ok && jtResult.kind !== "json" : false;
     if (!jtResult) {
       box.hidden = true;
@@ -648,6 +715,10 @@
       if (n.code === "rootPath") parts.push(fmt("jNoteRoot", { path: n.path }));
       if (n.code === "firstTable") parts.push(fmt("jNoteTables", { n: String(n.count) }));
     });
+    if (X) {
+      var zeros = zeroColumnNames([{ headers: r.headers, rows: r.rows }]);
+      if (zeros.length) parts.push(fmt("statusXlsx", { cols: zeros.join(lang === "en" ? ", " : "、") }));
+    }
     box.textContent = parts.join(" ");
     box.classList.remove("is-warn");
     var card = document.createElement("article");
@@ -673,6 +744,16 @@
     if (!jtResult || !jtResult.ok) return;
     var withBom = $("jt-bom").checked;
     saveBlob(withBom ? "converted_utf8_bom.csv" : "converted_utf8.csv", T.toBytes(jtResult, withBom), "text/csv;charset=utf-8");
+  }
+
+  function onJsonDownloadXlsx() {
+    if (!X || !jtResult || !jtResult.ok) return;
+    var built = X.build(jtResult.headers, jtResult.rows.map(function (row) {
+      return row.map(function (v) {
+        return v === null || v === undefined ? "" : String(v);
+      });
+    }), { sheetName: "converted" });
+    saveBlob("converted.xlsx", built.data, XLSX_TYPE);
   }
 
   function onJsonCopy() {
@@ -731,6 +812,7 @@
     });
     $("jt-download").addEventListener("click", onJsonDownload);
     $("jt-copy").addEventListener("click", onJsonCopy);
+    if ($("jt-download-xlsx")) $("jt-download-xlsx").addEventListener("click", onJsonDownloadXlsx);
   }
 
   // Language: 1) a choice saved by clicking EN / 日本語 / 中文 wins;
